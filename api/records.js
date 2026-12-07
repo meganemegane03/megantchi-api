@@ -65,17 +65,35 @@ export default async function handler(req, res) {
     created_at TIMESTAMPTZ DEFAULT now()
   )`;
   await q`ALTER TABLE records ADD COLUMN IF NOT EXISTS game TEXT NOT NULL DEFAULT 'megantchi'`;
+  await q`ALTER TABLE records ADD COLUMN IF NOT EXISTS likes INT NOT NULL DEFAULT 0`;
+  await q`CREATE TABLE IF NOT EXISTS comments (
+    id SERIAL PRIMARY KEY,
+    record_id INT NOT NULL,
+    game TEXT NOT NULL DEFAULT 'megantchi',
+    name TEXT,
+    body TEXT,
+    created_at TIMESTAMPTZ DEFAULT now()
+  )`;
 
   if (req.method === 'GET') {
     const game = gameOf(req.query && req.query.game);
-    const rows = await q`SELECT name, form, gen, days, weight, comment, created_at
-      FROM records WHERE game = ${game} ORDER BY id DESC LIMIT 30`;
+    const rows = await q`SELECT r.id, r.name, r.form, r.gen, r.days, r.weight, r.comment, r.likes, r.created_at,
+      (SELECT COUNT(*)::int FROM comments c WHERE c.record_id = r.id) AS comment_count
+      FROM records r WHERE r.game = ${game} ORDER BY r.id DESC LIMIT 30`;
     const cnt = await q`SELECT COUNT(*)::int AS total FROM records WHERE game = ${game}`;
     return res.status(200).json({ total: cnt[0].total, records: rows });
   }
 
   if (req.method === 'POST') {
     const b = req.body || {};
+    if (b.action === 'like') {
+      const id = parseInt(b.id, 10);
+      const delta = b.delta === -1 ? -1 : 1;
+      if (!id || id < 1) return res.status(400).json({ error: 'invalid id' });
+      const rows = await q`UPDATE records SET likes = GREATEST(0, likes + ${delta}) WHERE id = ${id} RETURNING likes`;
+      if (!rows.length) return res.status(404).json({ error: 'not found' });
+      return res.status(200).json({ ok: true, likes: rows[0].likes });
+    }
     const game = gameOf(b.game);
     const conf = GAMES[game];
     const name = String(b.name ?? '').slice(0, 20) || 'ななし';
