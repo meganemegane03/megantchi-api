@@ -1,4 +1,5 @@
 import { neon } from '@neondatabase/serverless';
+import crypto from 'node:crypto';
 
 const GAMES = {
   megantchi: {
@@ -33,6 +34,19 @@ const GAMES = {
   },
 };
 
+function makeToken() {
+  const raw = crypto.randomBytes(24).toString('hex');
+  const hash = crypto.createHash('sha256').update(raw).digest('hex');
+  return { raw, hash };
+}
+function tokenOk(raw, hash) {
+  if (!raw || !hash) return false;
+  return crypto.createHash('sha256').update(String(raw)).digest('hex') === hash;
+}
+function adminOk(v) {
+  return !!process.env.ADMIN_KEY && typeof v === 'string' && v.length >= 4 && v === process.env.ADMIN_KEY;
+}
+
 function gameOf(v) {
   return Object.prototype.hasOwnProperty.call(GAMES, v) ? v : 'megantchi';
 }
@@ -66,6 +80,8 @@ export default async function handler(req, res) {
   )`;
   await q`ALTER TABLE records ADD COLUMN IF NOT EXISTS game TEXT NOT NULL DEFAULT 'megantchi'`;
   await q`ALTER TABLE records ADD COLUMN IF NOT EXISTS likes INT NOT NULL DEFAULT 0`;
+  await q`ALTER TABLE records ADD COLUMN IF NOT EXISTS del_token_hash TEXT`;
+  await q`ALTER TABLE comments ADD COLUMN IF NOT EXISTS del_token_hash TEXT`;
   await q`CREATE TABLE IF NOT EXISTS comments (
     id SERIAL PRIMARY KEY,
     record_id INT NOT NULL,
@@ -86,6 +102,19 @@ export default async function handler(req, res) {
 
   if (req.method === 'POST') {
     const b = req.body || {};
+    if (b.action === 'delete') {
+      const id = parseInt(b.id, 10);
+      if (!id || id < 1) return res.status(400).json({ error: 'invalid id' });
+      const rows = await q`SELECT del_token_hash FROM records WHERE id = ${id} AND game = ${gameOf(b.game)}`;
+      if (!rows.length) return res.status(404).json({ error: 'not found' });
+      if (!adminOk(b.admin) && !tokenOk(b.token, rows[0].del_token_hash)) {
+        return res.status(403).json({ error: 'forbidden' });
+      }
+      await q`DELETE FROM comments WHERE record_id = ${id} AND game = ${gameOf(b.game)}`;
+      await q`DELETE FROM records WHERE id = ${id}`;
+      const totalRows = await q`SELECT COUNT(*)::int AS total FROM records WHERE game = ${gameOf(b.game)}`;
+      return res.status(200).json({ ok: true, total: totalRows[0].total });
+    }
     if (b.action === 'like') {
       const id = parseInt(b.id, 10);
       const delta = b.delta === -1 ? -1 : 1;
@@ -103,10 +132,11 @@ export default async function handler(req, res) {
     const weight = Math.min(999, Math.max(0, parseFloat(b.weight) || 0));
     const comment = conf.comments.includes(b.comment) ? b.comment : null;
     if (!form || !comment) return res.status(400).json({ error: 'invalid form or comment' });
-    await q`INSERT INTO records (name, form, gen, days, weight, comment, game)
-      VALUES (${name}, ${form}, ${gen}, ${days}, ${weight}, ${comment}, ${game})`;
+    const tk = makeToken();
+    const ins = await q`INSERT INTO records (name, form, gen, days, weight, comment, game, del_token_hash)
+      VALUES (${name}, ${form}, ${gen}, ${days}, ${weight}, ${comment}, ${game}, ${tk.hash}) RETURNING id`;
     const cnt = await q`SELECT COUNT(*)::int AS total FROM records WHERE game = ${game}`;
-    return res.status(200).json({ ok: true, total: cnt[0].total });
+    return res.status(200).json({ ok: true, total: cnt[0].total, id: ins[0].id, delToken: tk.raw });
   }
 
   return res.status(405).json({ error: 'method not allowed' });
