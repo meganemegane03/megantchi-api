@@ -1,5 +1,6 @@
 import { neon } from '@neondatabase/serverless';
 import crypto from 'node:crypto';
+// redeploy: ADMIN_KEY env added 2026-12-08
 
 const GAMES = {
   megantchi: {
