@@ -93,7 +93,7 @@ export default async function handler(req, res) {
       COUNT(r.id)::int AS review_count,
       AVG(r.easy)::float AS avg_easy, AVG(r.prize)::float AS avg_prize, AVG(r.staff)::float AS avg_staff
       FROM crane_stores s LEFT JOIN crane_reviews r ON r.store_id = s.id
-      GROUP BY s.id ORDER BY s.pref, s.id LIMIT 300`;
+      GROUP BY s.id ORDER BY s.pref, s.id LIMIT 1000`;
     return res.status(200).json({ stores: rows });
   }
 
